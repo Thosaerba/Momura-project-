@@ -184,7 +184,7 @@ html[data-vetro=chiaro]{--pan:rgba(255,255,255,.72)}html[data-vetro=chiaro][data
 .flip,.flip .sce{position:absolute;inset:0;z-index:1;overflow:hidden;pointer-events:none}.flip .sce{perspective:2600px}
 .sp{position:absolute;top:0;background:var(--p);color:var(--t)}.sp.two::after{content:"";position:absolute;left:50%;top:0;bottom:0;width:120px;transform:translateX(-50%);background:linear-gradient(90deg,transparent,rgba(0,0,0,.07) 49%,rgba(0,0,0,.13) 50%,rgba(0,0,0,.05) 52%,transparent)}
 .fer,.omb{position:absolute;top:0;bottom:0;overflow:hidden}.omb{background:linear-gradient(90deg,#000,rgba(0,0,0,.25))}
-.seg{position:absolute;top:0;transform-origin:0 50%;transform-style:preserve-3d;will-change:transform}
+.piega{position:absolute;top:0;transform-origin:0 50%;transform-style:preserve-3d;will-change:transform}
 .fac{position:absolute;inset:0 -1px 0 0;overflow:hidden;backface-visibility:hidden;-webkit-backface-visibility:hidden;background:var(--p)}.fac.ret{transform:rotateY(180deg)}.fac .sp{background:none}
 
 /* lettore */
@@ -1264,7 +1264,7 @@ function volta(da,a){
  const ombra=document.createElement("div");ombra.className="omb";ombra.style.cssText=`left:${X0}px;width:${LW}px`;box.append(ombra);
  const sc=document.createElement("div");sc.className="sce";sc.style.perspectiveOrigin=`${W/2}px 45%`;box.append(sc);
  const seg=[];let par=sc;
- for(let k=0;k<N;k++){const s=document.createElement("div");s.className="seg";s.style.cssText=`left:${k?sw:X0}px;width:${sw}px;height:${H}px`;
+ for(let k=0;k<N;k++){const s=document.createElement("div");s.className="piega";s.style.cssText=`left:${k?sw:X0}px;width:${sw}px;height:${H}px`;
   const fa=document.createElement("div"),re=document.createElement("div");fa.className="fac";re.className="fac ret";
   const x=A.cloneNode(true);x.style.left=-(X0+k*sw)+"px";fa.append(x);
   if(two){const y=B.cloneNode(true);y.style.left=-(LW-(k+1)*sw)+"px";re.append(y)}
