@@ -69,7 +69,7 @@ select{appearance:auto}.seg{display:grid;grid-template-columns:1fr 1fr;backgroun
 .or{display:flex;align-items:center;gap:12px;margin:16px 0;color:var(--soft);font-size:14px}.or::before,.or::after{content:"";height:1px;background:var(--line);flex:1}
 .err{color:#a3102d;font-weight:600;font-size:15px;margin-bottom:12px}
 .err:empty{display:none}
-.note{font-size:14px;margin-top:12px;padding:12px 14px;border-radius:16px;background:rgba(255,255,255,.7)}
+.nf .btn{white-space:nowrap;flex:none}#af .note{margin:0 0 14px}#sc{display:block;margin:6px auto 0}.note{font-size:14px;margin-top:12px;padding:12px 14px;border-radius:16px;background:rgba(255,255,255,.7)}
 #gbtn{display:flex;justify-content:center;min-height:44px}
 @media(max-width:820px){#auth{grid-template-columns:minmax(0,1fr);align-content:start;gap:24px}#auth .say{padding:0}#auth .say b{margin-bottom:16px}#auth .say h1{font-size:32px}#card{width:100%;max-width:460px;margin:auto;padding:20px}}
 
@@ -280,7 +280,8 @@ html[data-vetro=chiaro]{--pan:rgba(255,255,255,.72)}html[data-vetro=chiaro][data
    (Google Cloud > API e servizi > Credenziali > ID client OAuth > Applicazione web)
    e aggiungi l'indirizzo del sito tra le "Origini JavaScript autorizzate".
    Google non funziona aprendo il file con doppio clic: serve http://localhost o https. */
-const GOOGLE_CLIENT_ID = "";
+/* Progetto Firebase del sito: questi dati sono pubblici per natura, i permessi li danno le regole in firestore.rules */
+const FB={apiKey:"AIzaSyBcVsWxBTOa1ZceIySvuDW-ifNBmw8lFZY",authDomain:"momura-it.firebaseapp.com",projectId:"momura-it",messagingSenderId:"479757256750",appId:"1:479757256750:web:5b5ed467b380edf9cc77bf"};
 
 const $=(s,r=document)=>r.querySelector(s), app=$("#app");
 const e=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -750,7 +751,7 @@ oggi~Cucina~Taglio di maiale: è un'altra parola, dal lat. *lumbea.
 `.trim().split("\n").reduce((A,r)=>{if(r.includes("~")){const[s,a,d,q]=r.split("~");A[A.length-1].s.push({s,a,d,q})}else{const[l,f,o]=r.split("|");A.push({l,f:f?f.split(","):[],o,s:[]})}return A},[]);
 
 /* ---------- account ----------
-   Tutto passa da qui: quando il sito avrà un server, basta riscrivere queste funzioni. */
+   Accesso con Firebase Authentication, libreria in Firestore. Una copia resta sempre nel browser, così si legge anche senza rete. */
 let user=null, D=null;
 const hex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("");
 async function derive(pw,salt){
@@ -758,29 +759,86 @@ async function derive(pw,salt){
  const k=await crypto.subtle.importKey("raw",new TextEncoder().encode(pw),"PBKDF2",false,["deriveBits"]);
  return hex(await crypto.subtle.deriveBits({name:"PBKDF2",hash:"SHA-256",iterations:210000,salt:new TextEncoder().encode(salt)},k,256));
 }
+const FBV="https://www.gstatic.com/firebasejs/13.5.1/firebase-";let nuvP=null;
+const nuvola=()=>nuvP||=(async()=>{const[a,u,f]=await Promise.all(["app","auth","firestore-lite"].map(x=>import(FBV+x+".js")));const ap=a.initializeApp(FB),au=u.getAuth(ap);au.languageCode="it";await au.authStateReady();return{u,f,au,db:f.getFirestore(ap)}})().catch(()=>{nuvP=null;throw Error(self!==top?"Apri il sito dal suo indirizzo per accedere: qui dentro il collegamento è bloccato.":"Non riesco a collegarmi agli account. Controlla la connessione e riprova.")});
+const ERR={"invalid-credential":"Email o password non corrette.","wrong-password":"Email o password non corrette.","user-not-found":"Email o password non corrette.","invalid-email":"Scrivi un’email valida, come nome@esempio.it.","email-already-in-use":"Esiste già un account con questa email. Vai su Accedi, oppure premi Continua con Google.","weak-password":"Scegli una password più lunga.","too-many-requests":"Troppi tentativi. Aspetta qualche minuto e riprova.","network-request-failed":"Non c’è connessione. Appena torna, riprova.","popup-blocked":"Il browser ha bloccato la finestra di Google. Consentila e premi di nuovo.","popup-closed-by-user":"","cancelled-popup-request":"","user-cancelled":"","user-disabled":"Questo account è stato disattivato.","requires-recent-login":"Per sicurezza esci, accedi di nuovo e riprova.","unauthorized-domain":"L’accesso con Google non è attivo su questo indirizzo."};
+const codice=x=>String(x?.code||"").replace("auth/",""),spiega=x=>{const c=codice(x);return c?ERR[c]??"Qualcosa non ha funzionato. Riprova.":x.message};
 const Auth={
  all:()=>L.get("incipit:utenti")||{},
  put(u){const a=this.all();a[u.id]=u;if(!L.set("incipit:utenti",a))throw Error("Il browser non permette di salvare dati. Controlla di non essere in navigazione privata.")},
- async register(name,mail,pw){
+ /* account nati prima di Firebase, solo su questo dispositivo: null se non c'è, altrimenti dice se la password è giusta */
+ async vecchio(id,pw){const v=this.all()[id];return v?.hash?await derive(pw,v.salt)===v.hash:null},
+ async inizia(k){const n=await nuvola();await n.u.setPersistence(n.au,k?n.u.browserLocalPersistence:n.u.browserSessionPersistence);return n},
+ async crea(n,name,id,pw){const c=await n.u.createUserWithEmailAndPassword(n.au,id,pw);await n.u.updateProfile(c.user,{displayName:name}).catch(()=>{});return this.entra(c.user,name)},
+ async register(name,mail,pw,k){
   const id=mail.trim().toLowerCase();
-  if(this.all()[id])throw Error("Esiste già un account con questa email. Vai su Accedi.");
-  const salt=hex(crypto.getRandomValues(new Uint8Array(16)));
-  const u={id,name:name.trim(),salt,hash:await derive(pw,salt)};this.put(u);return u},
- async login(mail,pw){
-  const u=this.all()[mail.trim().toLowerCase()];
-  if(u&&!u.hash)throw Error("Questo account usa Google. Premi Continua con Google.");
-  if(!u||await derive(pw,u.salt)!==u.hash)throw Error("Email o password non corrette.");
-  return u},
- google(cred){
-  const p=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(cred.split(".")[1].replace(/-/g,"+").replace(/_/g,"/")),c=>c.charCodeAt(0))));
-  const id=p.email.toLowerCase(),u=this.all()[id]||{id,name:p.name||p.email};u.google=p.sub;this.put(u);return u},
- open(u,keep){S.del("incipit:sessione");L.del("incipit:sessione");(keep?L:S).set("incipit:sessione",u.id);this.use(u)},
+  if(await this.vecchio(id,pw)===false)throw Error("Su questo dispositivo c’è già un account con questa email. Vai su Accedi e usa la sua password.");
+  return this.crea(await this.inizia(k),name.trim(),id,pw)},
+ async login(mail,pw,k){
+  const id=mail.trim().toLowerCase(),n=await this.inizia(k);
+  try{return this.entra((await n.u.signInWithEmailAndPassword(n.au,id,pw)).user)}
+  catch(x){if(!/invalid-credential|user-not-found|wrong-password/.test(codice(x))||!await this.vecchio(id,pw))throw x;
+   try{return await this.crea(n,this.all()[id].name,id,pw)}catch(y){throw codice(y)==="email-already-in-use"?x:y}}},
+ async google(k){const n=await nuvola();const c=await n.u.signInWithPopup(n.au,new n.u.GoogleAuthProvider());n.u.setPersistence(n.au,k?n.u.browserLocalPersistence:n.u.browserSessionPersistence).catch(()=>{});return this.entra(c.user)},
+ entra(f,name){const id=(f.email||f.uid).toLowerCase(),u={id,name:name||f.displayName||this.all()[id]?.name||id,uid:f.uid,pw:f.providerData.some(p=>p.providerId==="password")};this.put(u);return u},
+ async open(u,keep){S.del("incipit:sessione");L.del("incipit:sessione");(keep?L:S).set("incipit:sessione",u.id);this.use(u);await Promise.race([sinc(),new Promise(z=>setTimeout(z,7000))])},
  use(u){user=u;D=Object.assign({saved:[],reading:{},marks:[],searches:[],shelves:[],days:{},hl:[],words:[],opt:{}},L.get("incipit:dati:"+u.id))},
- resume(){const id=L.get("incipit:sessione")||S.get("incipit:sessione"),u=id&&this.all()[id];if(u)this.use(u)},
- close(){L.del("incipit:sessione");S.del("incipit:sessione");user=D=null},
- remove(){const a=this.all();delete a[user.id];L.set("incipit:utenti",a);L.del("incipit:dati:"+user.id);this.close()}
+ resume(){const id=L.get("incipit:sessione")||S.get("incipit:sessione"),u=id&&this.all()[id];if(!u)return;
+  if(!u.uid){S.del("incipit:sessione");L.del("incipit:sessione");passa=u.id;return}
+  this.use(u);
+  nuvola().then(n=>{const f=n.au.currentUser;if(user!==u)return;if(f?.uid!==u.uid)return this.scaduta();const nm=f.displayName;if(nm&&nm!==u.name){u.name=nm;this.put(u)}sinc()}).catch(()=>{})},
+ scaduta(){S.del("incipit:sessione");L.del("incipit:sessione");user=D=null;history.replaceState(null,"","#/");route();toast("Accedi di nuovo per continuare.")},
+ async close(){const u=user;clearTimeout(tSinc);tSinc=0;
+  const ok=await Promise.race([sinc(),new Promise(z=>setTimeout(()=>z(false),6000))]);
+  L.del("incipit:sessione");S.del("incipit:sessione");user=D=null;
+  if(ok===true&&!sporco){L.del("incipit:dati:"+u.id);L.del("momura:base:"+u.uid)}
+  await nuvola().then(n=>n.u.signOut(n.au)).catch(()=>{})},
+ async remove(){const n=await nuvola(),f=n.au.currentUser,u=user;if(!f||f.uid!==u.uid)throw Error(ERR["requires-recent-login"]);
+  if(Date.now()-new Date(f.metadata.lastSignInTime)>240000)throw Error(ERR["requires-recent-login"]);
+  clearTimeout(tSinc);tSinc=0;await sQ;user=null;
+  try{await n.f.deleteDoc(n.f.doc(n.db,"utenti",u.uid));await n.u.deleteUser(f)}catch(x){user=u;sinc();throw x}
+  const a=this.all();delete a[u.id];L.set("incipit:utenti",a);for(const k of["incipit:dati:"+u.id,"momura:base:"+u.uid,"incipit:sessione"])L.del(k);S.del("incipit:sessione");D=null},
+ async password(a,z){const n=await nuvola(),f=n.au.currentUser;try{await n.u.reauthenticateWithCredential(f,n.u.EmailAuthProvider.credential(f.email,a))}catch(x){throw /credential|password/.test(codice(x))?Error("La password attuale non è corretta."):x}await n.u.updatePassword(f,z)}
 };
-const keep=()=>{if(user&&!L.set("incipit:dati:"+user.id,D))toast("Spazio del browser pieno: non riesco a salvare.")};
+let passa="";
+const keep=()=>{if(!user)return;if(!L.set("incipit:dati:"+user.id,D))toast("Spazio del browser pieno: non riesco a salvare.");sporco=true;dopo()};
+
+/* ---------- libreria su tutti i dispositivi ----------
+   Unione a tre: la copia dell'ultima volta (b), quella di qui (l) e quella in rete (r). Così due dispositivi non si cancellano le cose a vicenda. */
+const JS=JSON.stringify,DISP=["fs","larg","modo","voce"]; /* queste impostazioni restano di ogni dispositivo */
+const chi=x=>x&&typeof x==="object"?String(x.id??x.q??x.t):String(x);
+function tre(b,l,r,k){
+ const jl=JS(l),jr=JS(r),jb=JS(b);if(jl===jr||jr===jb)return l;if(jl===jb)return r;
+ if(Array.isArray(l)&&Array.isArray(r)){
+  const M=a=>new Map((Array.isArray(a)?a:[]).map(x=>[chi(x),x])),B=M(b),A=M(l),Z=M(r),o=[];
+  for(const[i,x]of Z)if(!A.has(i)&&!(B.has(i)&&JS(B.get(i))===JS(x)))o.push(x);
+  for(const[i,x]of A)if(Z.has(i))o.push(tre(B.get(i),x,Z.get(i)));else if(!(B.has(i)&&JS(B.get(i))===JS(x)))o.push(x);
+  return o}
+ if(l&&r&&typeof l==="object"&&typeof r==="object"){
+  if(l.at&&r.at)return l.at>=r.at?l:r;
+  const o={};for(const i of new Set([...Object.keys(l),...Object.keys(r)])){const v=tre(b?.[i],l[i],r[i],k||i);if(v!==undefined)o[i]=v}return o}
+ if(k==="days"&&typeof l==="number"&&typeof r==="number")return Math.max(l,r,l+r-(+b||0));
+ return l===undefined?r:l}
+let tSinc=0,sQ=null,sporco=false,sUlt=0,sErr="";
+const dopo=(ms=12000)=>{if(user?.uid&&!tSinc)tSinc=setTimeout(()=>{tSinc=0;sinc()},ms)};
+const mia=()=>{const o={...D.opt};for(const k of DISP)delete o[k];return JSON.parse(JS({...D,opt:o}))};
+function sinc(){return sQ||=(async()=>{
+ const u=user;if(!u?.uid)return false;clearTimeout(tSinc);tSinc=0;
+ try{
+  const n=await nuvola();if(user!==u||n.au.currentUser?.uid!==u.uid)return false;
+  const ref=n.f.doc(n.db,"utenti",u.uid),bk="momura:base:"+u.uid;let mio=mia(),fuse;sporco=false;
+  await n.f.runTransaction(n.db,async t=>{const g=await t.get(ref),d=g.exists()?g.data().d:"";fuse=d?tre(L.get(bk)??undefined,mio,JSON.parse(d)):mio;const j=JS(fuse);
+   if(j===d)return;if(new TextEncoder().encode(j).length>1e6)throw Error("La libreria è troppo grande per essere salvata online.");t.set(ref,{d:j,t:n.f.serverTimestamp()})});
+  if(user!==u)return false;
+  const ora=mia(),x=JSON.parse(JS(tre(mio,ora,fuse))),nuovo=JS(x)!==JS(ora),loc={};for(const k of DISP)if(k in D.opt)loc[k]=D.opt[k];
+  L.set(bk,fuse);if(nuovo){Object.assign(D,x);D.opt={...x.opt,...loc};L.set("incipit:dati:"+u.id,D)}
+  sUlt=Date.now();sErr="";if(nuovo&&!R){applica();if(/^(#\/?|#\/libreria)?$/.test(location.hash)&&!document.activeElement?.matches("input,textarea")&&$("main"))route()}
+  statoS();return true
+ }catch(x){sporco=true;sErr=/troppo grande/.test(x.message)?x.message:navigator.onLine===false?"Sei senza rete: aggiorno appena torna.":"Non riesco ad aggiornare la libreria online. Riprovo tra poco.";statoS();dopo(45000);return false}
+})().finally(()=>sQ=null)}
+const statoS=()=>{const p=$("#sy");if(p)p.textContent=sErr||(sUlt?"La tua libreria è salvata online e la ritrovi su ogni dispositivo in cui accedi.":"Sto aggiornando la libreria.")};
+document.addEventListener("visibilitychange",()=>{if(!user?.uid)return;if(document.visibilityState==="hidden"){if(sporco)sinc()}else if(Date.now()-sUlt>15000)sinc()});
+addEventListener("online",()=>user?.uid&&sinc());
 let tt;function toast(m){const t=$("#toast");t.textContent=m;t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>t.hidden=true,2600)}
 
 /* ---------- Wikisource ---------- */
@@ -974,26 +1032,23 @@ function viewAuth(){
  <label class="f"><span>Email</span><input id="am" type="email" autocomplete="email" inputmode="email"></label>
  <div class="f pw"><label for="ap"><span>Password</span></label><input id="ap" type="password" autocomplete="${r?"new-password":"current-password"}"><button type="button" data-act="pw" aria-label="Mostra la password">Mostra</button></div>
  <label class="chk"><input type="checkbox" id="ar" checked>Ricordami su questo dispositivo</label>
- <p class="err" id="ae" role="alert"></p>
+ <p class="err" id="ae" role="alert"></p><p class="note" id="gn" ${passa?"":"hidden"}>${passa?"Ora l’account vale su tutti i dispositivi. Accedi ancora una volta con la stessa email e la stessa password: ritrovi tutto.":""}</p>
  <button class="btn main" id="as">${r?"Crea account":"Accedi"}</button></form>
  <div class="or">oppure</div>
- <div id="gbtn">${GOOGLE_CLIENT_ID?"":`<button class="btn alt" data-act="google">Continua con Google</button>`}</div>
- <div class="note" id="gn" hidden>L’accesso Google è pronto ma va collegato: serve un Client ID gratuito di Google, da incollare in cima al file in <b>GOOGLE_CLIENT_ID</b>. Intanto puoi registrarti con l’email.</div></div></div>`;
- if(GOOGLE_CLIENT_ID)gsi();
+ <div id="gbtn"><button class="btn alt" data-act="google">Continua con Google</button></div>
+ <button class="txtb" id="sc" data-act="scorda" ${r?"hidden":""}>Password dimenticata?</button></div></div>`;
+ if(passa)$("#am").value=passa;
+ nuvola().catch(()=>{});
 }
-function setMode(m){mode=m;const r=m==="up";$(".seg").classList.toggle("r",r);document.querySelectorAll("[data-mode]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.mode===m));$("#fn").hidden=!r;$("#as").textContent=r?"Crea account":"Accedi";$("#ap").autocomplete=r?"new-password":"current-password";$("#ae").textContent=""}
-function gsi(){
- const run=()=>{if(!$("#gbtn"))return;google.accounts.id.initialize({client_id:GOOGLE_CLIENT_ID,callback:r=>{try{const k=$("#ar")?.checked??true;Auth.open(Auth.google(r.credential),k);route()}catch{$("#ae").textContent="L’accesso con Google non è riuscito. Riprova."}}});
-  google.accounts.id.renderButton($("#gbtn"),{theme:"outline",size:"large",shape:"pill",text:"continue_with",locale:"it",width:300})};
- if(globalThis.google?.accounts)return run();
- const s=document.createElement("script");s.src="https://accounts.google.com/gsi/client";s.onload=run;s.onerror=()=>{const b=$("#ae");if(b)b.textContent="Non riesco a caricare l’accesso Google."};document.head.append(s)}
+function setMode(m){mode=m;const r=m==="up";$(".seg").classList.toggle("r",r);document.querySelectorAll("[data-mode]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.mode===m));$("#fn").hidden=!r;$("#as").textContent=r?"Crea account":"Accedi";$("#ap").autocomplete=r?"new-password":"current-password";$("#ae").textContent="";$("#sc").hidden=r;$("#gn").hidden=true}
 async function submitAuth(){
  const n=$("#an").value,m=$("#am").value,p=$("#ap").value,k=$("#ar").checked,err=$("#ae"),b=$("#as"),r=mode==="up";
  err.textContent=r&&!n.trim()?"Scrivi il tuo nome.":!/^\S+@\S+\.\S+$/.test(m.trim())?"Scrivi un’email valida, come nome@esempio.it.":!p?"Scrivi la password.":r&&p.length<8?"La password deve avere almeno 8 caratteri.":"";
  if(err.textContent)return;
  b.disabled=true;
- try{Auth.open(r?await Auth.register(n,m,p):await Auth.login(m,p),k);if(!location.hash||location.hash==="#/")route();else route()}
- catch(x){err.textContent=x.message;b.disabled=false}
+ const tx=b.textContent;b.textContent="Un attimo…";
+ try{await Auth.open(r?await Auth.register(n,m,p,k):await Auth.login(m,p,k),k);passa="";route()}
+ catch(x){err.textContent=spiega(x);b.disabled=false;b.textContent=tx}
 }
 
 /* ---------- pagine ---------- */
@@ -1434,19 +1489,22 @@ function viewSet(){
  <section class="glass panel set"><h2>Aspetto del sito</h2><div class="grid2">${["sfondo","vetro","ui"].map(riga).join("")}</div></section>
  <section class="glass panel set"><h2>Dizionario</h2><p>${G.v?G.v.length.toLocaleString("it")+" voci dai glossari sono salvate su questo dispositivo.":"I glossari si scaricano la prima volta che cerchi una parola."} <span class="gp"></span></p><button class="btn alt" data-act="riglo" style="margin-top:14px">${G.v?"Aggiorna i glossari":"Scarica ora i glossari"}</button></section>
  <section class="glass panel set"><h2>Account</h2><form class="nf" id="nmf" style="max-width:460px"><input class="in" id="nmi" value="${e(user.name)}" aria-label="Il tuo nome" maxlength="60"><button class="btn main">Cambia nome</button></form>
- ${user.hash?`<form id="pwf" class="grid2" style="margin-top:18px;align-items:end"><label class="f" style="margin:0"><span>Password attuale</span><input type="password" id="pw0" autocomplete="current-password"></label><label class="f" style="margin:0"><span>Nuova password</span><input type="password" id="pw1" autocomplete="new-password"></label><button class="btn main">Cambia password</button><p class="err" id="pwe" role="alert"></p></form>`:""}
+ <p id="sy" style="margin-top:14px"></p>${user.pw?`<form id="pwf" class="grid2" style="margin-top:18px;align-items:end"><label class="f" style="margin:0"><span>Password attuale</span><input type="password" id="pw0" autocomplete="current-password"></label><label class="f" style="margin:0"><span>Nuova password</span><input type="password" id="pw1" autocomplete="new-password"></label><button class="btn main">Cambia password</button><p class="err" id="pwe" role="alert"></p></form>`:""}
  <div class="acts"><button class="btn alt" data-act="esporta">Salva una copia della libreria</button><button class="btn alt" data-act="importa">Carica una copia</button><button class="btn alt" data-act="reset">Ripristina le impostazioni</button></div></section>`);
- const o=opt(),p=$("#prv");p.className="prova "+o.tema;p.style.cssText=`font-family:${FONT[o.font][1]};font-size:${o.fs}px;line-height:${o.il};text-align:${o.al==="giu"?"justify":"left"}`;p.textContent="Quel ramo del lago di Como, che volge a mezzogiorno, tra due catene non interrotte di monti, tutto a seni e a golfi.";
+ statoS();const o=opt(),p=$("#prv");p.className="prova "+o.tema;p.style.cssText=`font-family:${FONT[o.font][1]};font-size:${o.fs}px;line-height:${o.il};text-align:${o.al==="giu"?"justify":"left"}`;p.textContent="Quel ramo del lago di Como, che volge a mezzogiorno, tra due catene non interrotte di monti, tutto a seni e a golfi.";
  const vs=()=>{const l=globalThis.speechSynthesis?.getVoices().filter(v=>v.lang.startsWith("it"))||[],s=$("#vsel");if(s)s.innerHTML=`<option value="">Scelta automatica</option>`+l.map(v=>`<option ${v.name===o.voce?"selected":""}>${e(v.name)}</option>`).join("")};vs();if(globalThis.speechSynthesis)speechSynthesis.onvoiceschanged=vs;
  if(same)scrollTo(0,y)}
 
 /* ---------- eventi ---------- */
 const ACT={
  pw(b){const p=$("#ap"),s=p.type==="password";p.type=s?"text":"password";b.textContent=s?"Nascondi":"Mostra";b.setAttribute("aria-label",(s?"Nascondi":"Mostra")+" la password")},
- google(){$("#gn").hidden=false}, retry(){route()},
+ async google(b){const er=$("#ae"),k=$("#ar").checked;er.textContent="";b.disabled=true;try{await Auth.open(await Auth.google(k),k);passa="";route()}catch(x){er.textContent=spiega(x);b.disabled=false}},
+ async scorda(b){const m=$("#am").value.trim(),er=$("#ae"),g=$("#gn");er.textContent="";g.hidden=true;if(!/^\S+@\S+\.\S+$/.test(m)){er.textContent="Scrivi la tua email qui sopra, poi premi di nuovo.";return}
+  b.disabled=true;try{const n=await nuvola();await n.u.sendPasswordResetEmail(n.au,m).catch(x=>{if(codice(x)!=="user-not-found")throw x});g.textContent="Se c’è un account con questa email, ti arriva un messaggio per scegliere una nuova password. Guarda anche nello spam.";g.hidden=false}catch(x){er.textContent=spiega(x)}b.disabled=false},
+ retry(){route()},
  menu(b){const m=$("#menu");m.hidden=!m.hidden;b.setAttribute("aria-expanded",!m.hidden)},
- out(){Auth.close();mode="in";history.replaceState(null,"","#/");route()},
- del(b){if(!b.dataset.ok){b.dataset.ok=1;b.textContent="Conferma: elimina account e libreria";b.style.color="#a3102d";return}Auth.remove();mode="in";history.replaceState(null,"","#/");route();toast("Account eliminato.")},
+ async out(b){b.disabled=true;b.textContent="Esco…";await Auth.close();mode="in";history.replaceState(null,"","#/");route()},
+ del(b){if(!b.dataset.ok){b.dataset.ok=1;b.textContent="Conferma: elimina account e libreria";b.style.color="#a3102d";return}b.disabled=true;Auth.remove().then(()=>{mode="in";history.replaceState(null,"","#/");route();toast("Account eliminato.")},x=>{b.disabled=false;toast(spiega(x))})},
  caso(){const l=[...CLASS.map(x=>x.t),...PIU];location.hash=go("libro",l[Math.random()*l.length|0])},
  clrq(){D.searches=[];keep();viewLib()},
  esci(){keep();location.hash=go("libro",R?.b.t||root(decodeURIComponent(location.hash.split("/")[2]||"")))},
@@ -1506,8 +1564,8 @@ const find=q=>{q=q.trim();if(!q)return;const h=go("cerca",q);location.hash===h?r
 document.addEventListener("submit",ev=>{ev.preventDefault();if(ev.target.id==="af")submitAuth();const F=ev.target;if(F.id==="sf")find($("#sq").value);
  if(F.id==="ef")filtra();
  if(F.id==="df"){const w=$("#dq").value.trim();if(w)location.hash=go("dizionario",w)}
- if(F.id==="nmf"){const n=$("#nmi").value.trim();if(n){user.name=n;Auth.put(user);viewSet();toast("Nome cambiato.")}}
- if(F.id==="pwf")(async()=>{const a=$("#pw0").value,z=$("#pw1").value,m=x=>{const q=$("#pwe");if(q)q.textContent=x};try{if(z.length<8)return m("La nuova password deve avere almeno 8 caratteri.");if(await derive(a,user.salt)!==user.hash)return m("La password attuale non è corretta.");user.salt=hex(crypto.getRandomValues(new Uint8Array(16)));user.hash=await derive(z,user.salt);Auth.put(user);viewSet();toast("Password cambiata.")}catch(x){m(x.message)}})();
+ if(F.id==="nmf"){const n=$("#nmi").value.trim();if(n){user.name=n;Auth.put(user);nuvola().then(q=>q.u.updateProfile(q.au.currentUser,{displayName:n})).catch(()=>{});viewSet();toast("Nome cambiato.")}}
+ if(F.id==="pwf")(async()=>{const a=$("#pw0").value,z=$("#pw1").value,m=x=>{const q=$("#pwe");if(q)q.textContent=x};try{if(z.length<8)return m("La nuova password deve avere almeno 8 caratteri.");await Auth.password(a,z);viewSet();toast("Password cambiata.")}catch(x){m(spiega(x))}})();
  if(F.id==="inb"){const q=$("#filt").value.trim(),t=decodeURIComponent(location.hash.split("/")[2]);if(q){$("#inr").innerHTML=`<h2 style="font-size:22px;margin-top:20px">“${e(q)}” nel testo</h2><div></div>`;pager($("#inr").lastChild,inTexts(`${q} prefix:${t}/`),run,"list")}}
  if("new"in F.dataset){const i=F.querySelector("input"),n=i.value.trim();if(!n)return;const t=F.dataset.new,x={id:uid(),n,b:t?[slim(known.get(t))]:[]};D.shelves.push(x);keep();toast("Scaffale creato.");if(t)F.closest(".pop>div").hidden=true;else viewLib()}});
 let sT;function suggest(){
